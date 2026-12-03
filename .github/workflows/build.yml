@@ -1,0 +1,80 @@
+name: Build Windows & Linux zips
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04        # older glibc = runs on more Linux distros
+            name: linux-x64
+          - os: windows-latest
+            name: windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Smoke test
+        shell: bash
+        run: python -c "from albatross.sources import SyntheticSource; from albatross.engine import Engine; Engine(SyntheticSource()); print('ok')"
+
+      - name: Build with PyInstaller
+        run: pyinstaller --noconfirm --onedir --name Albatross --add-data "albatross/web:albatross/web" --collect-submodules albatross run_albatross.py
+
+      - name: Add docs and launchers
+        shell: bash
+        run: |
+          cp README.md dist/Albatross/
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            printf '@echo off\r\ncd /d "%%~dp0"\r\nAlbatross.exe --source hackrf --freq 145e6 --rate 10e6 %%*\r\npause\r\n' > dist/Albatross/Start-HackRF.bat
+            printf '@echo off\r\ncd /d "%%~dp0"\r\nAlbatross.exe --source synthetic %%*\r\npause\r\n' > dist/Albatross/Start-Demo.bat
+          else
+            printf '#!/bin/sh\ncd "$(dirname "$0")"\nexec ./Albatross --source hackrf --freq 145e6 --rate 10e6 "$@"\n' > dist/Albatross/start-hackrf.sh
+            printf '#!/bin/sh\ncd "$(dirname "$0")"\nexec ./Albatross --source synthetic "$@"\n' > dist/Albatross/start-demo.sh
+            chmod +x dist/Albatross/*.sh dist/Albatross/Albatross
+          fi
+
+      - name: Zip (Linux)
+        if: runner.os == 'Linux'
+        run: cd dist && zip -qry ../Albatross-${{ matrix.name }}.zip Albatross
+
+      - name: Zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/Albatross -DestinationPath Albatross-${{ matrix.name }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Albatross-${{ matrix.name }}
+          path: Albatross-${{ matrix.name }}.zip
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: Albatross-*.zip
+          generate_release_notes: true

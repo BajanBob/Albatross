@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+*.zip
+audio.raw
+*.cf32
+*.cs8
+*.cu8

@@ -1,0 +1,6 @@
+numpy>=1.26
+aiohttp>=3.9
+# On Jetson Thor (JetPack 7, CUDA 13):  pip install cupy-cuda13x
+# For hardware:                         apt install python3-soapysdr soapysdr-module-hackrf soapysdr-module-rtlsdr
+# For the Holoscan pipeline:            pip install holoscan   (or use the NGC Holoscan container)
+# For Phase 3 AI models (optional):     onnxruntime-gpu
