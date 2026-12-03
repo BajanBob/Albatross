@@ -49,7 +49,13 @@ Albatross only receives. It identifies and measures signals and demodulates anal
 
 ## Download (Windows & Linux)
 
-Grab `Albatross-windows-x64.zip` or `Albatross-linux-x64.zip` from **Releases**. No Python is needed.
+**Latest release (v0.2.0), no Python needed:**
+
+- [Albatross-windows-x64.zip](https://github.com/BajanBob/Albatross/releases/download/v0.2.0/Albatross-windows-x64.zip)
+- [Albatross-linux-x64.zip](https://github.com/BajanBob/Albatross/releases/download/v0.2.0/Albatross-linux-x64.zip)
+- [Source code (zip)](https://github.com/BajanBob/Albatross/archive/refs/tags/v0.2.0.zip)
+
+Every version is on the [Releases page](https://github.com/BajanBob/Albatross/releases).
 
 1. Unzip it anywhere.
 2. Run **Start-Demo** (`Start-Demo.bat` / `start-demo.sh`). It opens the web UI on a test band that has one signal of every modulation type.
