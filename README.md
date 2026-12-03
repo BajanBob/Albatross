@@ -24,7 +24,7 @@ Grab `Albatross-windows-x64.zip` or `Albatross-linux-x64.zip` from **Releases**.
 
 Every option works from the command line too, e.g. `Albatross.exe --source hackrf --freq 433.92e6 --region ITU1`. RTL-SDR, USRP and other SoapySDR radios currently need the from-source install below.
 
-The zips are built by GitHub Actions on every push to `main`. A `v*` tag publishes them as a Release.
+GitHub Actions builds the zips on every push to `main` and publishes them as a Release named after the version in `albatross/__init__.py`. Bump that version to cut a new release.
 
 ## Quick start (from source)
 
