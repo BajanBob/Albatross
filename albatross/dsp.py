@@ -106,9 +106,11 @@ def detect(spec_db, fs, center, threshold_db=10.0, min_bins=2):
     out, i = [], 0
     while i < n:
         if above[i]:
-            j = i
-            while j < n and above[j]:
+            j, gap = i, 0
+            while j < n and gap <= 2:  # bridge dips of up to 2 bins (OFDM ripple, FM nulls)
+                gap = 0 if above[j] else gap + 1
                 j += 1
+            j -= gap
             if j - i >= min_bins:
                 seg = db[i:j]
                 k = i + int(seg.argmax())

@@ -34,7 +34,10 @@ jobs:
 
       - name: Smoke test
         shell: bash
-        run: python -c "from albatross.sources import SyntheticSource; from albatross.engine import Engine; Engine(SyntheticSource()); print('ok')"
+        run: |
+          pip install pytest
+          python -m pytest -q tests
+          python -c "from albatross.sources import SyntheticSource; from albatross.engine import Engine; Engine(SyntheticSource()); print('ok')"
 
       - name: Build with PyInstaller
         run: pyinstaller --noconfirm --onedir --name Albatross --add-data "albatross/web:albatross/web" --collect-submodules albatross run_albatross.py

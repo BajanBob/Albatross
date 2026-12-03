@@ -4,20 +4,55 @@ GPU-accelerated wideband software-defined radio for **Nvidia Jetson Thor**. Alba
 
 > The albatross has the widest wingspan of any bird and crosses whole oceans. Albatross the SDR covers a wide bandwidth and works anywhere: band plans are region-selectable (ITU 1/2/3, plus per-country overrides).
 
-## What v0.1 (Phase 1) does
+## What it does (v0.2)
 
-- Takes IQ from a **HackRF One**, an RTL-SDR, a USRP, LimeSDR or anything else SoapySDR supports. It can also replay IQ files or use a built-in synthetic test source.
-- Uploads each block to the GPU once and keeps all DSP there: windowed FFT spectrum, channelizer (DDC) and FM demodulation.
-- Detects signals above the noise floor and labels each one with a modulation guess (by bandwidth) and its band-plan name.
-- Serves a **web UI** at `:8073` with a live waterfall and spectrum and a signal list. Click a signal to hear it as NFM or WFM in the browser, from any device on the network.
-- `holoscan_app.py` is the same pipeline written as Nvidia Holoscan operators for production on Thor.
+**Hears it all.** Demodulators for **AM, synchronous AM, DSB-SC, USB, LSB, CW, NFM and WFM**. Choose **AUTO** and Albatross picks the right one from what it has identified.
+
+**Identifies every signal on screen.** Each detected signal is channelised out of a rolling GPU buffer and classified, with a confidence score and measured parameters:
+
+| Family | Identified as | Measured |
+|---|---|---|
+| Carrier | CW / unmodulated carrier | — |
+| Amplitude | AM, ASK/OOK, DSB-SC, SSB voice | occupied bandwidth |
+| Frequency | NFM, WFM, 2/4/8-FSK | deviation, tone shift, baud |
+| Phase | BPSK, QPSK/OQPSK, 8PSK | symbol rate |
+| QAM | 16-QAM, 64-QAM+ | symbol rate, C42 cumulant |
+| Multicarrier | OFDM / spread-spectrum / noise-like | flatness |
+
+The classifier is an explainable expert system that runs on the GPU. It uses envelope statistics, power-law spectral lines, cyclostationary symbol-rate estimation, fourth-order cumulants, instantaneous-frequency histograms and spectral flatness. The test suite (`pytest tests`) covers all 14 test modulations at 25 dB and 15 dB SNR. Two cases are known limits at 15 dB: AM with weak sidebands reads as a bare carrier, and 64-QAM can read as 16-QAM. A trained neural classifier (TensorRT/ONNX via `ALBATROSS_MODEL`) is the Phase 3 upgrade.
+
+**Analyst.** Albatross tracks every emitter over time: first and last seen, hits, modulation and band allocation. Press **Report** to get a summary of what's active, what's new, what's outside its expected allocation and what's still unidentified. Point it at a local LLM and it adds an analyst-style assessment. On Jetson Thor the model runs on the device itself, so nothing leaves the box:
+
+```bash
+ALBATROSS_LLM_URL=http://localhost:8000/v1 ALBATROSS_LLM_MODEL=<model> python -m albatross ...
+```
+
+Any OpenAI-compatible server works: NVIDIA NIM, TensorRT-LLM, vLLM, llama.cpp or Ollama. The report is also at `GET /api/report`, and the raw emitter table at `GET /api/emitters`.
+
+**Bit-level decoding with proven decoders.** `--audio-udp 127.0.0.1:7355` streams the demodulated audio (48 kHz s16le mono) to direwolf (APRS/AX.25), multimon-ng (POCSAG/FLEX/EAS/DTMF), fldigi (RTTY/PSK31/Olivia), WSJT-X (FT8/WSPR) and other decoders.
+
+**Global.** Band plans cover 3 kHz–10.5 GHz: VLF, LW/MW/SW broadcast, every amateur band from 2200 m to 3 cm, marine, aero, GNSS, satcom, ISM, Wi-Fi, 5G n78, X-band and QO-100. They're selectable by ITU region, with per-country overrides.
+
+## Covering 18 kHz to 10 GHz
+
+No single receiver covers this whole range well, so Albatross is built to sit behind whichever front end covers the part you want. `--lo-offset` makes the display show true RF when you use a converter.
+
+| Range | Front end | Albatross flags |
+|---|---|---|
+| 18 kHz – 60 MHz | Upconverter (e.g. Ham-It-Up, 125 MHz LO) + HackRF | `--source hackrf --lo-offset -125e6 --freq 7.1e6` |
+| 18 kHz – 64 MHz | Direct-sampling HF SDR (RX-888, Airspy HF+) via SoapySDR | `--source <driver>` |
+| 1 MHz – 6 GHz | HackRF One (your current radio) | `--source hackrf` |
+| 1 MHz – 7.2 GHz, up to 400 MHz wide | USRP X410 over 25 GbE (Phase 2) | `--source uhd` |
+| 6 – 10.5 GHz | Downconverter / Ku LNB (9.75 GHz LO) into HackRF | `--lo-offset 9750e6 --freq 10489.5e6` |
+
+Albatross only receives. It identifies and measures signals and demodulates analogue voice. It does not break encryption. The laws on monitoring and on disclosing what you hear differ from country to country, so check your national rules.
 
 ## Download (Windows & Linux)
 
 Grab `Albatross-windows-x64.zip` or `Albatross-linux-x64.zip` from **Releases**. No Python is needed.
 
 1. Unzip it anywhere.
-2. Run **Start-Demo** (`Start-Demo.bat` / `start-demo.sh`) to try it with test signals. The web UI opens in your browser.
+2. Run **Start-Demo** (`Start-Demo.bat` / `start-demo.sh`). It opens the web UI on a test band that has one signal of every modulation type.
 3. Plug in a HackRF and run **Start-HackRF**. The HackRF driver library (libhackrf) has to be installed:
    - **Linux:** `sudo apt install libhackrf0`
    - **Windows:** put `hackrf.dll` and `libusb-1.0.dll` next to `Albatross.exe`, or install PothosSDR. Use Zadig to set the HackRF's USB driver to WinUSB.
@@ -53,8 +88,12 @@ python -m albatross.holoscan_app --source hackrf --freq 145e6 --listen 145.5e6
 |---|---|
 | `backend.py` | CuPy/NumPy switch (`xp`), host↔device helpers |
 | `sources.py` | SoapySDR, file and synthetic IQ sources |
-| `dsp.py` | Spectrum, channelizer, FM demod, detector |
-| `classify.py` | Heuristic labels now; ONNX/TensorRT model hook (`ALBATROSS_MODEL`) |
+| `dsp.py` | Spectrum, channelizer, detector |
+| `demod.py` | AM, SAM, DSB, USB, LSB, CW, NFM, WFM |
+| `modrec.py` | Automatic modulation recognition and parameter measurement |
+| `analyst.py` | Emitter tracking and reports, optional local LLM |
+| `classify.py` | Band labels; ONNX/TensorRT model hook (`ALBATROSS_MODEL`) |
+| `testsignals.py` | Generators for every modulation (synthetic source and tests) |
 | `bandplan.py` | ITU region and country band plans |
 | `engine.py` | Processing loop behind the web UI |
 | `holoscan_app.py` | Holoscan operator graph for Thor |
@@ -62,9 +101,9 @@ python -m albatross.holoscan_app --source hackrf --freq 145e6 --listen 145.5e6
 
 ## Roadmap
 
-1. **Software core**: this release.
+1. **Software core**: done in v0.1. v0.2 added every analogue demodulator, modulation ID and the analyst.
 2. **Wideband front end**: a 25 GbE source (USRP X410 or FPGA/ADC through the Holoscan Sensor Bridge) at 100–500 MSps, with GPUDirect so IQ lands straight in GPU memory.
-3. **AI layer**: a TensorRT modulation classifier, anomaly/interference detection, FT8/APRS/ADS-B decoders, and a local LLM band summary. Feeds Orca, Uranus and Tradewind.
+3. **AI layer**: a trained TensorRT modulation classifier (more classes, lower SNR), anomaly and interference detection, built-in FT8/APRS/ADS-B decoders, and an agentic analyst that retunes the radio itself to follow up on what it finds. Feeds Orca, Uranus and Tradewind.
 4. **Product**: T4000 module on a custom carrier board, rugged enclosure, GNSS timing for multi-unit direction finding.
 
 Receive-only by design. Transmit will come later as an option the user enables, following the rules of their region.

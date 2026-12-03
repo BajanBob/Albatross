@@ -23,6 +23,11 @@ def main():
     p.add_argument("--fft", type=int, default=4096)
     p.add_argument("--region", default="ITU2", choices=["ITU1", "ITU2", "ITU3"])
     p.add_argument("--country", default=None, help="ISO code for band-plan overrides, e.g. JP")
+    p.add_argument("--lo-offset", type=float, default=0.0,
+                   help="converter offset in Hz: displayed RF = hardware freq + offset "
+                        "(Ham-It-Up upconverter: -125e6, 9.75 GHz LNB: 9750e6)")
+    p.add_argument("--audio-udp", default=None, metavar="HOST:PORT",
+                   help="also send demodulated audio (48 kHz s16le mono) to an external decoder")
     p.add_argument("--port", type=int, default=8073)
     p.add_argument("--no-browser", action="store_true", help="don't open the web UI automatically")
     a = p.parse_args()
@@ -32,8 +37,8 @@ def main():
         threading.Timer(2.0, lambda: webbrowser.open(f"http://localhost:{a.port}")).start()
 
     src = open_source(a.source, path=a.path, fmt=a.fmt, sample_rate=a.rate,
-                      center_freq=a.freq, gain=a.gain, args=a.args)
-    serve(Engine(src, a.fft, a.region, a.country), port=a.port)
+                      center_freq=a.freq, gain=a.gain, args=a.args, lo_offset=a.lo_offset)
+    serve(Engine(src, a.fft, a.region, a.country, audio_udp=a.audio_udp), port=a.port)
 
 
 if __name__ == "__main__":

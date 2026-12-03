@@ -26,29 +26,46 @@ class Source:
 
 
 class SyntheticSource(Source):
-    """Noise plus a few carriers: NFM voice-like, narrow CW, a wide 'broadcast' FM."""
+    """A test 'band' with one of every modulation Albatross identifies.
 
-    def __init__(self, sample_rate=10e6, center_freq=145.0e6):
+    Each signal is generated at its own rate and placed in the wideband
+    spectrum by frequency-domain synthesis, so the scene loops seamlessly.
+    """
+
+    SCENE = [  # (kind, offset Hz, native sample rate, relative power dB)
+        ("WFM", -3.6e6, 960e3, 0), ("AM", -2.9e6, 48e3, -6), ("NFM", -2.4e6, 48e3, -6),
+        ("USB", -1.9e6, 24e3, -10), ("CW", -1.5e6, 24e3, -12), ("2FSK", -1.0e6, 48e3, -8),
+        ("4FSK", -0.4e6, 48e3, -8), ("BPSK", 0.3e6, 48e3, -8), ("QPSK", 0.9e6, 48e3, -8),
+        ("8PSK", 1.5e6, 48e3, -8), ("16QAM", 2.1e6, 48e3, -8), ("64QAM", 2.7e6, 48e3, -8),
+        ("OFDM", 3.6e6, 192e3, -6),
+    ]
+
+    def __init__(self, sample_rate=10e6, center_freq=145.0e6, seconds=0.4):
+        from .testsignals import make
         self.sample_rate = sample_rate
         self.center_freq = center_freq
-        self._n = 0
-        self._rng = np.random.default_rng(1)
+        fs = sample_rate
+        n = int(seconds * fs)
+        rng = np.random.default_rng(3)
+        X = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * np.sqrt(n * 1.5e-3)
+        for kind, off, fsn, pdb in self.SCENE:
+            if abs(off) > 0.45 * fs or fsn > fs:
+                continue
+            m = int(seconds * fsn)
+            x, _ = make(kind, fs=fsn, n=m, snr=40)
+            x = x / np.sqrt(np.mean(np.abs(x) ** 2)) * 10 ** (pdb / 20)
+            Y = np.fft.fftshift(np.fft.fft(x)) * (n / m)
+            k0 = int(round(off / fs * n)) - m // 2
+            idx = (np.arange(m) + k0) % n
+            X[idx] += Y
+        self.scene = np.fft.ifft(X).astype(np.complex64)
+        self.pos = 0
 
     def read(self, block):
-        fs = self.sample_rate
-        t = (np.arange(block) + self._n) / fs
-        self._n += block
-        x = (self._rng.standard_normal(block) + 1j * self._rng.standard_normal(block)) * 0.02
-        # NFM carrier, 1 kHz tone, 5 kHz deviation
-        f1 = 1.2e6
-        x += 0.5 * np.exp(1j * (2 * np.pi * f1 * t + (5e3 / 1e3) * np.sin(2 * np.pi * 1e3 * t)))
-        # CW carrier keyed on/off
-        if int(time.time() * 4) % 2:
-            x += 0.2 * np.exp(1j * 2 * np.pi * -2.3e6 * t)
-        # Wide FM, 75 kHz deviation
-        x += 0.3 * np.exp(1j * (2 * np.pi * -0.6e6 * t + (75e3 / 3e3) * np.sin(2 * np.pi * 3e3 * t)))
-        time.sleep(block / fs)  # pace like real hardware
-        return x.astype(np.complex64)
+        idx = (np.arange(block) + self.pos) % len(self.scene)
+        self.pos = (self.pos + block) % len(self.scene)
+        time.sleep(block / self.sample_rate)  # pace like real hardware
+        return self.scene[idx]
 
 
 class FileSource(Source):
@@ -122,7 +139,41 @@ class SoapySource(Source):
         self.dev.closeStream(self.stream)
 
 
+class Translated(Source):
+    """Wraps a source behind an up/down-converter so the UI shows true RF.
+
+    lo_offset = displayed RF - hardware frequency. Examples:
+      Ham-It-Up 125 MHz upconverter (HF -> VHF):  lo_offset = -125e6
+      QO-100 / Ku LNB with 9.75 GHz LO:           lo_offset = +9750e6
+    """
+
+    def __init__(self, inner, lo_offset):
+        self.inner, self.lo = inner, lo_offset
+        self.sample_rate = inner.sample_rate
+
+    @property
+    def center_freq(self):
+        return self.inner.center_freq + self.lo
+
+    def read(self, block):
+        return self.inner.read(block)
+
+    def tune(self, freq_hz):
+        self.inner.tune(freq_hz - self.lo)
+
+    def close(self):
+        self.inner.close()
+
+
 def open_source(kind, **kw) -> Source:
+    lo = kw.pop("lo_offset", 0.0) or 0.0
+    if lo:
+        kw["center_freq"] = kw.get("center_freq", 145e6) - lo
+        return Translated(_open(kind, **kw), lo)
+    return _open(kind, **kw)
+
+
+def _open(kind, **kw) -> Source:
     if kind == "synthetic":
         return SyntheticSource(kw.get("sample_rate", 10e6), kw.get("center_freq", 145e6))
     if kind == "file":

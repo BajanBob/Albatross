@@ -9,6 +9,7 @@ import numpy as np
 from aiohttp import web, WSMsgType
 
 from .backend import describe
+from .demod import MODES
 
 WEB = pathlib.Path(__file__).parent / "web"
 ROW_BINS = 1024  # bins sent to the browser per waterfall row
@@ -27,7 +28,8 @@ def make_app(engine):
         clients.add(sock)
         await sock.send_str(json.dumps({"t": "info", "backend": describe(),
                                         "fs": engine.fs, "center": engine.src.center_freq,
-                                        "bands": [[n, lo, hi] for n, lo, hi in engine.bands]}))
+                                        "bands": [[n, lo, hi] for n, lo, hi in engine.bands],
+                                        "modes": ["AUTO"] + list(MODES)}))
         try:
             async for msg in sock:
                 if msg.type != WSMsgType.TEXT:
@@ -37,12 +39,20 @@ def make_app(engine):
                     engine.tune(float(m["freq"]))
                     engine.set_demod(None)
                 elif m.get("t") == "listen":
-                    engine.set_demod(float(m["freq"]), m.get("mode", "nfm"))
+                    engine.set_demod(float(m["freq"]), m.get("mode", "AUTO"))
                 elif m.get("t") == "stop":
                     engine.set_demod(None)
         finally:
             clients.discard(sock)
         return sock
+
+    async def api_report(_):
+        loop = asyncio.get_running_loop()
+        rep = await loop.run_in_executor(None, engine.analyst.report)  # LLM call may take a while
+        return web.json_response(rep)
+
+    async def api_emitters(_):
+        return web.json_response(engine.analyst.snapshot())
 
     async def pump(app_):
         last_meta = 0
@@ -80,6 +90,8 @@ def make_app(engine):
     app.on_startup.append(on_start)
     app.router.add_get("/", index)
     app.router.add_get("/ws", ws)
+    app.router.add_get("/api/report", api_report)
+    app.router.add_get("/api/emitters", api_emitters)
     return app
 
 

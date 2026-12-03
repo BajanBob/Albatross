@@ -17,7 +17,8 @@ from holoscan.core import Application, Operator, OperatorSpec  # type: ignore
 from holoscan.conditions import CountCondition  # type: ignore
 
 from .backend import to_device, describe
-from .dsp import Spectrum, Channel, FMDemod, detect
+from .dsp import Spectrum, Channel, detect
+from .demod import Demodulator, MODES
 from .classify import Classifier
 from .bandplan import plan
 from .sources import open_source
@@ -65,9 +66,9 @@ class DetectOp(Operator):
 
 
 class DemodOp(Operator):
-    def __init__(self, fragment, *args, fs=10e6, offset=0.0, out="audio.raw", **kw):
-        self.chan = Channel(fs, offset, 16e3, 240e3)
-        self.fm = FMDemod(self.chan.fs_out, 48000, 0, nfm=True)
+    def __init__(self, fragment, *args, fs=10e6, offset=0.0, mode="NFM", out="audio.raw", **kw):
+        self.chan = Channel(fs, offset, MODES[mode][0], 240e3 if mode == "WFM" else 48e3)
+        self.fm = Demodulator(mode, self.chan.fs_out)
         self.f = open(out, "wb")
         super().__init__(fragment, *args, **kw)
 
@@ -93,7 +94,7 @@ class AlbatrossApp(Application):
         self.add_flow(iq, sp, {("iq", "iq")})
         self.add_flow(sp, dt, {("db", "db")})
         if a.listen is not None:
-            dm = DemodOp(self, fs=src.sample_rate, offset=a.listen - a.freq, name="demod")
+            dm = DemodOp(self, fs=src.sample_rate, offset=a.listen - a.freq, mode=a.mode, name="demod")
             self.add_flow(iq, dm, {("iq", "iq")})
 
 
@@ -106,7 +107,8 @@ def main():
     p.add_argument("--fft", type=int, default=4096)
     p.add_argument("--count", type=int, default=500)
     p.add_argument("--region", default="ITU2")
-    p.add_argument("--listen", type=float, default=None, help="NFM-demod this freq to audio.raw (48 kHz s16le)")
+    p.add_argument("--listen", type=float, default=None, help="demodulate this freq to audio.raw (48 kHz s16le)")
+    p.add_argument("--mode", default="NFM", choices=list(MODES))
     a = p.parse_args()
     print(f"[albatross] Holoscan pipeline on {describe()}")
     AlbatrossApp(a).run()

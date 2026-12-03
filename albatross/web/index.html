@@ -26,6 +26,7 @@
   .det { padding:6px 8px; border-radius:6px; cursor:pointer; border:1px solid transparent; }
   .det:hover { border-color:#2a3a4b; }
   .det b { color:var(--accent); } .det small { color:var(--dim); display:block; }
+  .det i { font-style:normal; color:var(--warn); }
   #status { color:var(--dim); font-size:12px; padding:0 14px 10px; }
 </style>
 </head>
@@ -34,7 +35,7 @@
   <h1>ALBATROSS <span>SDR</span></h1>
   <label>Centre MHz <input id="freq" type="number" step="0.001" style="width:110px"></label>
   <button id="tune" type="button">Tune</button>
-  <select id="mode"><option value="nfm">NFM</option><option value="wfm">WFM</option></select>
+  <select id="mode"><option>AUTO</option></select>
   <button id="stop" type="button">Stop audio</button>
   <span id="backend"></span>
 </header>
@@ -44,7 +45,11 @@
     <div id="scale"></div>
     <div class="view"><canvas id="wf"></canvas><div id="marker"></div></div>
   </div>
-  <aside><h2>Signals</h2><div id="dets"></div></aside>
+  <aside>
+    <h2>Signals</h2><div id="dets"></div>
+    <h2 style="margin-top:14px">Analyst <button id="rep" type="button" style="float:right;padding:2px 8px">Report</button></h2>
+    <pre id="report" style="white-space:pre-wrap;font-size:12px;color:var(--ink)"></pre>
+  </aside>
 </main>
 <div id="status">Connecting…</div>
 <script>
@@ -118,10 +123,18 @@
     var box = document.getElementById('dets'); box.textContent = '';
     (m.dets || []).forEach(function (d) {
       var el = document.createElement('div'); el.className = 'det';
-      var b = document.createElement('b'); b.textContent = fmt(d.freq);
+      var b = document.createElement('b'); b.textContent = fmt(d.freq) + ' ';
+      var mod = document.createElement('i');
+      mod.textContent = d.mod ? d.mod + ' (' + Math.round(d.conf * 100) + '%)' : d.kind + ' ?';
       var sm = document.createElement('small');
-      sm.textContent = d.kind + ' · ' + (d.bw / 1e3).toFixed(1) + ' kHz · ' + d.snr.toFixed(0) + ' dB' + (d.band ? ' · ' + d.band : '');
-      el.appendChild(b); el.appendChild(sm);
+      var extra = '';
+      if (d.params) {
+        if (d.params.baud_est) extra += ' · ' + d.params.baud_est + ' Bd';
+        if (d.params.shift_hz) extra += ' · shift ' + d.params.shift_hz + ' Hz';
+        if (d.params.deviation_hz) extra += ' · dev ' + (d.params.deviation_hz / 1e3).toFixed(1) + ' kHz';
+      }
+      sm.textContent = (d.bw / 1e3).toFixed(1) + ' kHz · ' + d.snr.toFixed(0) + ' dB' + extra + (d.band ? ' · ' + d.band : '');
+      el.appendChild(b); el.appendChild(mod); el.appendChild(sm);
       el.addEventListener('click', function () { listen(d.freq); });
       box.appendChild(el);
     });
@@ -132,7 +145,7 @@
     } else mk.style.display = 'none';
     document.getElementById('status').textContent =
       'Floor ' + m.floor.toFixed(1) + ' dB · processing ' + m.stats.proc_ms.toFixed(1) + ' ms/block · ' +
-      (m.demod ? 'Listening ' + fmt(m.demod.freq) + ' ' + m.demod.mode.toUpperCase() : 'Click the waterfall or a signal to listen');
+      (m.demod ? 'Listening ' + fmt(m.demod.freq) + ' ' + m.demod.mode.toUpperCase() : 'Click a signal to listen (AUTO picks the mode). For SSB click the carrier edge.');
     scale();
   }
 
@@ -150,6 +163,12 @@
     var f = parseFloat(document.getElementById('freq').value) * 1e6;
     if (f > 0) ws.send(JSON.stringify({ t: 'tune', freq: f }));
   });
+  document.getElementById('rep').addEventListener('click', function () {
+    var out = document.getElementById('report'); out.textContent = 'Analysing…';
+    fetch('/api/report').then(function (r) { return r.json(); }).then(function (j) {
+      out.textContent = (j.llm ? j.llm + '\n\n— Evidence —\n' : '') + j.text;
+    }).catch(function (e) { out.textContent = 'Report failed: ' + e; });
+  });
   document.getElementById('stop').addEventListener('click', function () { ws.send(JSON.stringify({ t: 'stop' })); });
 
   function connect() {
@@ -158,7 +177,11 @@
     ws.onmessage = function (ev) {
       if (typeof ev.data === 'string') {
         var m = JSON.parse(ev.data);
-        if (m.t === 'info') { info = m; document.getElementById('backend').textContent = m.backend; scale(); }
+        if (m.t === 'info') {
+          info = m; document.getElementById('backend').textContent = m.backend; scale();
+          var sel = document.getElementById('mode'); sel.textContent = '';
+          (m.modes || ['AUTO']).forEach(function (md) { var o = document.createElement('option'); o.textContent = md; sel.appendChild(o); });
+        }
         else if (m.t === 'meta') showMeta(m);
         return;
       }
