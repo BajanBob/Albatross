@@ -38,6 +38,9 @@ class SyntheticSource(Source):
         ("4FSK", -0.4e6, 48e3, -8), ("BPSK", 0.3e6, 48e3, -8), ("QPSK", 0.9e6, 48e3, -8),
         ("8PSK", 1.5e6, 48e3, -8), ("16QAM", 2.1e6, 48e3, -8), ("64QAM", 2.7e6, 48e3, -8),
         ("OFDM", 3.6e6, 192e3, -6),
+        # digital voice systems (identified by their sync words) and a LoRa chirp signal
+        ("DMR", -3.25e6, 48e3, -6), ("P25", -0.7e6, 48e3, -6), ("YSF", 0.6e6, 48e3, -6),
+        ("M17", 1.2e6, 48e3, -6), ("NXDN48", 1.8e6, 48e3, -6), ("LORA", 3.15e6, 500e3, -4),
     ]
 
     def __init__(self, sample_rate=10e6, center_freq=145.0e6, seconds=0.4):

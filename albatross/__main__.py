@@ -4,6 +4,7 @@
   python -m albatross --source hackrf --freq 145e6 --rate 10e6 --gain 30
   python -m albatross --source rtlsdr --rate 2.4e6 --freq 1090e6
   python -m albatross --source file --path capture.cs8 --fmt cs8 --rate 10e6 --freq 145e6
+  python -m albatross --source hackrf --freq 446e6 --disc-tcp 7355   # then: dsd-fme -i tcp
 """
 import argparse
 from .sources import open_source
@@ -28,6 +29,9 @@ def main():
                         "(Ham-It-Up upconverter: -125e6, 9.75 GHz LNB: 9750e6)")
     p.add_argument("--audio-udp", default=None, metavar="HOST:PORT",
                    help="also send demodulated audio (48 kHz s16le mono) to an external decoder")
+    p.add_argument("--disc-tcp", default=None, metavar="[HOST:]PORT",
+                   help="serve demodulated audio over TCP like SDR++ (48 kHz s16le mono); "
+                        "DSD-FME connects with `dsd-fme -i tcp` (port 7355). Use mode DISC for digital voice")
     p.add_argument("--port", type=int, default=8073)
     p.add_argument("--no-browser", action="store_true", help="don't open the web UI automatically")
     a = p.parse_args()
@@ -38,7 +42,7 @@ def main():
 
     src = open_source(a.source, path=a.path, fmt=a.fmt, sample_rate=a.rate,
                       center_freq=a.freq, gain=a.gain, args=a.args, lo_offset=a.lo_offset)
-    serve(Engine(src, a.fft, a.region, a.country, audio_udp=a.audio_udp), port=a.port)
+    serve(Engine(src, a.fft, a.region, a.country, audio_udp=a.audio_udp, disc_tcp=a.disc_tcp), port=a.port)
 
 
 if __name__ == "__main__":

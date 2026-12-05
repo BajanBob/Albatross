@@ -109,6 +109,56 @@ def _isolate(x, fs):
     return y, obw, snr
 
 
+def chirp_params(inst_f, fs, obw):
+    """LoRa-style chirp spread spectrum: the instantaneous frequency sweeps linearly across the band and
+    wraps. Tries several averaging spans (spreading factors from 6 to 12 span 64x in symbol length) and
+    returns (fraction of the time the frequency is on one steady sweep, sweep rate Hz/s)."""
+    if len(inst_f) < 1024 or obw < 5e3:
+        return 0.0, 0.0
+    best = (0.0, 0.0)
+    lo_f, hi_f = np.percentile(inst_f, [2, 98])
+    span = max(hi_f - lo_f, 1.0)                             # the swept band, robust to spectral skirts
+    base = max(1.0, fs / span)
+    obw = span
+    for mult in (2, 4, 8, 16, 32, 64, 128, 256):
+        W = int(base * mult)
+        if 8 * W > len(inst_f):
+            break
+        f = np.convolve(inst_f, np.ones(W) / W, mode="valid")
+        d = f[W:] - f[:-W]
+        pos = np.mean(d > 0) >= 0.5
+        side = d[d > 0] if pos else d[d < 0]
+        if side.size < 16:
+            continue
+        med = float(np.median(side))
+        if abs(med) < 0.05 * obw:                            # too little sweep in one span to be a chirp
+            continue
+        on = float(np.mean(np.abs(d - med) < 0.25 * abs(med)))
+        if on > best[0]:
+            best = (on, med * fs / W)
+    return best
+
+
+def ofdm_symbol(x, fs, obw):
+    """Cyclic-prefix OFDM: the signal correlates with itself one useful-symbol time (Tu) later.
+    Returns (Tu seconds, correlation strength) or (0, 0)."""
+    n = len(x)
+    if n < 4096:
+        return 0.0, 0.0
+    X = xp.fft.fft(x, 2 * n)
+    r = to_host(xp.abs(xp.fft.ifft(xp.abs(X) ** 2))[: n // 2])
+    r = r / (r[0] + 1e-30)
+    kmin = int(8 * fs / max(obw, 1.0))
+    if kmin >= len(r) - 8:
+        return 0.0, 0.0
+    seg = r[kmin:]
+    k = int(np.argmax(seg))
+    peak = float(seg[k])
+    if peak > 0.05 and peak > 4 * float(np.median(seg)):
+        return (kmin + k) / fs, peak
+    return 0.0, 0.0
+
+
 def classify_iq(x, fs, bw_hint=None):
     """x: complex baseband (xp array) containing the signal; fs its sample rate."""
     x, obw, snr = _isolate(x, fs)
@@ -152,10 +202,19 @@ def classify_iq(x, fs, bw_hint=None):
     cv_noise = 1 / math.sqrt(2 * snr) if snr > 0 else 1.0
     const_env = cv < 0.06 + 2.5 * cv_noise
 
-    # ---- constant envelope family: CW, FSK, FM ------------------------
+    # ---- constant envelope family: CW, chirp, FSK, FM -----------------
     if const_env:
         if l1 > 0.5 and f_std < max(60.0, 0.02 * obw):
             return out("CW / unmodulated carrier", 0.9)
+        on, rate = chirp_params(inst_f, fs, obw)
+        if on > 0.55 and obw > 5e3:
+            lo_f, hi_f = np.percentile(inst_f, [2, 98])
+            sweep = (hi_f - lo_f) / 0.96                     # the chirp bandwidth, not the skirts
+            t_sym = sweep / abs(rate)                        # one symbol sweeps the whole bandwidth
+            sf = int(round(math.log2(max(t_sym * sweep, 2))))
+            return out("LoRa / chirp spread spectrum", round(min(0.95, on), 2), sweep_hz_per_s=round(rate),
+                       chirp_bw_hz=round(sweep),
+                       symbol_ms=round(t_sym * 1e3, 3), sf_est=sf, direction="up" if rate > 0 else "down")
         lo, hi = np.percentile(inst_f, [1, 99])
         hist, edges = np.histogram(inst_f, bins=64, range=(lo - 0.1 * (hi - lo), hi + 0.1 * (hi - lo)))
         hist = np.convolve(hist.astype(float), [0.25, 0.5, 0.25], mode="same")
@@ -200,6 +259,10 @@ def classify_iq(x, fs, bw_hint=None):
     if l8 > LINE:
         return out("8PSK", 0.65, baud_est=round(baud))
     if flat > 0.5 and env_kurt < 3.6 and obw > 10e3:
+        tu, strength = ofdm_symbol(x, fs, obw)
+        if tu:
+            return out("OFDM", round(min(0.9, 0.6 + strength), 2), flatness=round(flat, 2),
+                       useful_symbol_us=round(tu * 1e6, 1), subcarrier_spacing_hz=round(1 / tu, 1))
         return out("OFDM / spread-spectrum / noise-like", 0.55, flatness=round(flat, 2))
     if obw < 4.5e3:
         return out("SSB voice (USB/LSB)", 0.6, flatness=round(flat, 2))

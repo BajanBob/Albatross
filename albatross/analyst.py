@@ -51,6 +51,9 @@ class Analyst:
                 e["hits"] += 1
                 if "mod" in d:
                     e["mod"], e["conf"], e["params"] = d["mod"], d["conf"], d.get("params", {})
+                    for k in ("system", "designator"):
+                        if k in d:
+                            e[k] = d[k]
             # forget emitters not seen for 10 minutes
             for k in [k for k, e in self.emitters.items() if now - e["last"] > 600]:
                 del self.emitters[k]
@@ -64,6 +67,7 @@ class Analyst:
                     "freq_mhz": round(e["freq"] / 1e6, 5), "bw_khz": round(e["bw"] / 1e3, 1),
                     "snr_db": e["snr"], "mod": e.get("mod", "not yet identified"),
                     "conf": e.get("conf"), "params": e.get("params", {}),
+                    "system": e.get("system"), "designator": e.get("designator"),
                     "band": e["band"] or "outside listed allocations",
                     "age_s": round(now - e["first"]), "last_seen_s": round(now - e["last"]),
                     "hits": e["hits"],
@@ -78,7 +82,9 @@ class Analyst:
         unknown = [e for e in active if e["mod"] in ("Unknown", "not yet identified")]
 
         def line(e):
-            return f"{e['freq_mhz']:.5f} MHz  {e['mod']}  {e['bw_khz']} kHz  {e['snr_db']} dB  [{e['band']}]"
+            sysn = f"  {e['system']}" if e.get("system") else ""
+            em = f"  {e['designator']}" if e.get("designator") else ""
+            return f"{e['freq_mhz']:.5f} MHz  {e['mod']}{sysn}{em}  {e['bw_khz']} kHz  {e['snr_db']} dB  [{e['band']}]"
 
         parts = [f"Active emitters: {len(active)} (tracked in last 10 min: {len(em)})"]
         for title, group in (("New in the last minute", new), ("Outside listed allocations", odd),

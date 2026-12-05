@@ -61,6 +61,10 @@ def QAM(m):
 
 
 def make(kind, fs=96e3, n=1 << 16, snr=20):
+    if kind in DV:
+        return digital_voice(kind, fs=fs, seconds=n / fs, snr=snr, seed=11)
+    if kind == "LORA":
+        return lora(7, 125e3, fs=fs, n=n, snr=snr, seed=11)
     t = np.arange(n) / fs
     if kind == "CW":
         x = np.exp(1j * 2 * np.pi * 50 * t)
@@ -109,6 +113,54 @@ def make(kind, fs=96e3, n=1 << 16, snr=20):
     else:
         raise ValueError(kind)
     return _noise(x, snr), fs
+
+
+# ---- digital voice systems: real frame sync words at the right spacing, random payload
+DV = {  # system: (sync word key in syncid.WORDS (system, variant), deviation Hz for a +3 symbol)
+    "DMR": (("DMR", "BS voice"), 1944.0),
+    "P25": (("P25 Phase 1", "frame sync"), 1800.0),
+    "YSF": (("System Fusion (YSF)", "frame sync"), 2400.0),
+    "M17": (("M17", "LSF/stream"), 2400.0),
+    "NXDN48": (("NXDN", "NXDN48 FSW"), 1050.0),
+    "NXDN96": (("NXDN", "NXDN96 FSW"), 2400.0),
+    "DSTAR": (("D-STAR", "frame sync"), 1200.0),
+}
+
+
+def digital_voice(system, fs=48e3, seconds=0.5, snr=20, invert=False, seed=None):
+    """FM-modulated 4-FSK (or GMSK for D-STAR) carrying `system`'s real sync word every frame."""
+    from .syncid import WORDS
+    r = np.random.default_rng(seed)
+    key, dev3 = DV[system]
+    w = next(x for x in WORDS if (x.system, x.variant) == key)
+    nsym = int(seconds * w.baud) + w.period
+    levels = np.array([-3.0, -1.0, 1.0, 3.0]) if w.levels == 4 else np.array([-1.0, 1.0])
+    sym = levels[r.integers(0, len(levels), nsym)]
+    start = int(r.integers(0, w.period))                      # the capture starts mid-frame
+    for i in range(start, nsym - len(w.symbols), w.period):
+        sym[i:i + len(w.symbols)] = w.symbols
+    sps = fs / w.baud
+    t_idx = (np.arange(int(nsym * sps)) / sps).astype(int)
+    f = sym[t_idx] * (dev3 / (3.0 if w.levels == 4 else 1.0))
+    k = max(1, int(sps / 2))
+    f = np.convolve(np.convolve(f, np.ones(k) / k, "same"), np.ones(k) / k, "same")   # pulse shaping
+    if invert:
+        f = -f
+    x = np.exp(1j * 2 * np.pi * np.cumsum(f) / fs)
+    n = int(seconds * fs)
+    return _noise(x[:n], snr), fs
+
+
+def lora(sf=7, bw=125e3, fs=500e3, n=1 << 16, snr=15, seed=None):
+    """LoRa-style chirp spread spectrum: up-chirps with a random cyclic shift per symbol."""
+    r = np.random.default_rng(seed)
+    N = 2 ** sf
+    sps = int(round(fs * N / bw))
+    t = np.arange(sps) / fs
+    T = sps / fs
+    f = np.concatenate([bw * ((t / T + r.integers(0, N) / N) % 1.0) - bw / 2
+                        for _ in range(n // sps + 1)])[:n]
+    return _noise(np.exp(1j * 2 * np.pi * np.cumsum(f) / fs), snr), fs   # phase continuous, as on air
 
 
 ALL = ["CW", "AM", "NFM", "WFM", "USB", "LSB", "2FSK", "4FSK", "BPSK", "QPSK", "8PSK", "16QAM", "64QAM", "OFDM"]

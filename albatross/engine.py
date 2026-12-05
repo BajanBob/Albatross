@@ -17,7 +17,7 @@ import numpy as np
 from .backend import xp, to_device, to_host
 from .dsp import Spectrum, Channel, detect
 from .demod import Demodulator, MODES
-from .modrec import classify_iq
+from .ident import identify_signal
 from .classify import Classifier
 from .bandplan import plan
 from .analyst import Analyst
@@ -26,9 +26,12 @@ AUTO_DEMOD = {
     "AM": "AM", "ASK": "AM", "CW": "CW", "NFM": "NFM", "WFM": "WFM", "DSB-SC": "DSB",
     "2-FSK": "NFM", "4-FSK": "NFM", "8-FSK": "NFM",
 }
+DIGITAL_VOICE = ("DMR", "P25 Phase 1", "System Fusion (YSF)", "NXDN", "M17", "D-STAR")
 
 
-def auto_mode(label, freq):
+def auto_mode(label, freq, system=None):
+    if system in DIGITAL_VOICE:
+        return "DISC"                       # raw discriminator for DSD-FME / OP25 / MMDVM
     if label.startswith("SSB"):
         return "LSB" if freq < 10e6 else "USB"
     for k, v in AUTO_DEMOD.items():
@@ -39,7 +42,7 @@ def auto_mode(label, freq):
 
 class Engine:
     def __init__(self, source, fft_size=4096, region="ITU2", country=None, audio_udp=None,
-                 identify_n=8):
+                 identify_n=8, disc_tcp=None):
         self.src = source
         self.fs = source.sample_rate
         self.spectrum = Spectrum(fft_size)
@@ -47,7 +50,8 @@ class Engine:
         self.classifier = Classifier(self.bands)
         self.analyst = Analyst(self.bands)
         self.block = max(fft_size * 16, int(self.fs / 25))  # ~25 updates/s
-        self.ring_len = max(4, int(0.3 * self.fs / self.block) + 1)  # ~0.3 s of IQ kept on the GPU
+        # ~0.5 s of IQ kept on the GPU: enough for repeated sync words (D-STAR repeats every 420 ms)
+        self.ring_len = max(4, int(0.5 * self.fs / self.block) + 1)
         self.ring = []
         self.lock = threading.Lock()
         self.latest_row = None
@@ -64,6 +68,31 @@ class Engine:
         if audio_udp:
             host, port = audio_udp.rsplit(":", 1)
             self.udp = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM), (host, int(port)))
+        self.tcp_clients = []
+        if disc_tcp:
+            self._start_tcp(disc_tcp)
+
+    def _start_tcp(self, where):
+        """Audio server in the SDR++ style: decoders such as DSD-FME (`-i tcp`) connect and receive the
+        demodulated audio as 48 kHz s16le mono. Choose mode DISC for the raw discriminator."""
+        host, port = where.rsplit(":", 1) if ":" in where else ("127.0.0.1", where)
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind((host, int(port)))
+        srv.listen(4)
+        self.tcp_addr = f"{host}:{port}"
+
+        def accept():
+            while True:
+                try:
+                    c, _ = srv.accept()
+                except OSError:
+                    return
+                c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                c.settimeout(0.2)
+                with self.lock:
+                    self.tcp_clients.append(c)
+        threading.Thread(target=accept, daemon=True).start()
 
     # --- control -----------------------------------------------------------
     def tune(self, freq_hz):
@@ -80,10 +109,10 @@ class Engine:
             mode = mode.upper()
             if mode == "AUTO":
                 near = min(self.detections, key=lambda d: abs(d["freq"] - freq_hz), default=None)
-                label = near.get("mod", "") if near and abs(near["freq"] - freq_hz) < 25e3 else ""
-                mode = auto_mode(label, freq_hz)
+                close = near if near and abs(near["freq"] - freq_hz) < 25e3 else {}
+                mode = auto_mode(close.get("mod", ""), freq_hz, close.get("system"))
             bw, _ = MODES[mode]
-            fs_ch = 240e3 if mode == "WFM" else 48e3
+            fs_ch = 240e3 if mode == "WFM" else 48e3          # DISC: 48 kHz, as DSD-FME expects
             self._chan = Channel(self.fs, freq_hz - self.src.center_freq, bw, fs_ch)
             self._dem = Demodulator(mode, self._chan.fs_out)
             self.demod_cfg = {"freq": freq_hz, "mode": mode}
@@ -118,6 +147,12 @@ class Engine:
                     if self.udp:
                         for i in range(0, len(pcm), 512):  # small datagrams
                             self.udp[0].sendto(pcm[i:i + 512].tobytes(), self.udp[1])
+                    for c in list(self.tcp_clients):
+                        try:
+                            c.sendall(pcm.tobytes())
+                        except OSError:                    # decoder went away
+                            self.tcp_clients.remove(c)
+                            c.close()
                 now = time.time()
                 if now - last_det > 0.5:
                     dets, floor = detect(spec, self.fs, self.src.center_freq)
@@ -126,6 +161,9 @@ class Engine:
                         r = self._lookup_id(d["freq"])
                         if r:
                             d["mod"], d["conf"], d["params"] = r["mod"], r["conf"], r["params"]
+                            for k in ("system", "system_detail", "designator", "designator_source"):
+                                if k in r:
+                                    d[k] = r[k]
                     self.detections, self.floor = dets, floor
                     self.analyst.observe(dets, self.src.center_freq)
                     last_det = now
@@ -162,7 +200,7 @@ class Engine:
                     y = ch(iq)[256:]  # skip filter warm-up
                     if len(y) < 2048:
                         continue
-                    r = classify_iq(y, ch.fs_out)
+                    r = identify_signal(y, ch.fs_out)
                     r["t"] = time.time()
                     new[round(d["freq"], -2)] = r
                 except Exception as e:  # never let one odd signal stop the loop

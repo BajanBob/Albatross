@@ -1,7 +1,8 @@
 """Demodulators for every common analogue voice/broadcast mode.
 
 Modes: AM, SAM (synchronous AM), DSB, USB, LSB, CW, NFM, WFM, RAW (IQ
-envelope). Each takes channelised complex baseband (already centred on the
+envelope), DISC (raw FM discriminator, no de-emphasis - feed it to DSD-FME,
+OP25 or MMDVM for DMR, P25, NXDN, YSF, D-STAR and M17). Each takes channelised complex baseband (already centred on the
 carrier / suppressed carrier) at `fs_in` and returns 48 kHz float32 audio.
 
 Digital modes (FSK, PSK, QAM, OFDM, ...) are identified and measured by
@@ -24,6 +25,7 @@ MODES = {
     "NFM": (16e3, 4e3),
     "WFM": (200e3, 15e3),
     "RAW": (10e3, 5e3),
+    "DISC": (16e3, 8e3),
 }
 CW_PITCH = 700.0
 
@@ -81,7 +83,7 @@ class Demodulator:
         elif m == "CW":
             y = fft_filter(x, self.ssb_taps[: 257])
             a = (y * self._osc(CW_PITCH, n)).real
-        else:  # NFM / WFM
+        else:  # NFM / WFM / DISC
             z = xp.concatenate([self.prev[None], x])
             self.prev = z[-1]
             a = xp.angle(z[1:] * xp.conj(z[:-1])).astype(xp.float32)
@@ -95,8 +97,8 @@ class Demodulator:
                 s += al * (a[i] - s)
                 out[i] = s
             self.de_state, a = s, out
-        if m in ("NFM", "WFM"):
-            a *= 0.5 if m == "NFM" else 0.25
+        if m in ("NFM", "WFM", "DISC"):
+            a *= 0.25 if m == "WFM" else 0.5
         else:  # AGC for amplitude modes
             peak = float(np.max(np.abs(a))) if len(a) else 0.0
             self.agc = max(peak, self.agc * 0.9, 1e-6)

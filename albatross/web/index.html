@@ -125,14 +125,17 @@
       var el = document.createElement('div'); el.className = 'det';
       var b = document.createElement('b'); b.textContent = fmt(d.freq) + ' ';
       var mod = document.createElement('i');
-      mod.textContent = d.mod ? d.mod + ' (' + Math.round(d.conf * 100) + '%)' : d.kind + ' ?';
+      mod.textContent = d.system ? d.system + ' · ' + d.mod : (d.mod ? d.mod + ' (' + Math.round(d.conf * 100) + '%)' : d.kind + ' ?');
       var sm = document.createElement('small');
       var extra = '';
       if (d.params) {
         if (d.params.baud_est) extra += ' · ' + d.params.baud_est + ' Bd';
         if (d.params.shift_hz) extra += ' · shift ' + d.params.shift_hz + ' Hz';
         if (d.params.deviation_hz) extra += ' · dev ' + (d.params.deviation_hz / 1e3).toFixed(1) + ' kHz';
+        if (d.params.sf_est) extra += ' · SF' + d.params.sf_est;
+        if (d.params.subcarrier_spacing_hz) extra += ' · ' + d.params.subcarrier_spacing_hz + ' Hz spacing';
       }
+      if (d.designator) extra += ' · ' + d.designator + (d.designator_source === 'estimated' ? ' (est.)' : '');
       sm.textContent = (d.bw / 1e3).toFixed(1) + ' kHz · ' + d.snr.toFixed(0) + ' dB' + extra + (d.band ? ' · ' + d.band : '');
       el.appendChild(b); el.appendChild(mod); el.appendChild(sm);
       el.addEventListener('click', function () { listen(d.freq); });
