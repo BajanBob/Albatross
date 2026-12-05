@@ -83,11 +83,12 @@ Albatross only receives. It identifies and measures signals and demodulates anal
 
 ## Download (Windows & Linux)
 
-**Latest release (v0.3.0), no Python needed:**
+**Latest release (v0.3.1), no Python needed:**
 
-- [Albatross-windows-x64.zip](https://github.com/BajanBob/Albatross/releases/download/v0.3.0/Albatross-windows-x64.zip)
-- [Albatross-linux-x64.zip](https://github.com/BajanBob/Albatross/releases/download/v0.3.0/Albatross-linux-x64.zip)
-- [Source code (zip)](https://github.com/BajanBob/Albatross/archive/refs/tags/v0.3.0.zip)
+- [Albatross-windows-x64.zip](https://github.com/BajanBob/Albatross/releases/download/v0.3.1/Albatross-windows-x64.zip) - Windows desktop folder (exe, launchers, README)
+- [Albatross-windows-x64.exe](https://github.com/BajanBob/Albatross/releases/download/v0.3.1/Albatross-windows-x64.exe) - Windows single-file executable (unpacks itself on each start, so it opens a few seconds slower; put hackrf.dll beside it for a HackRF)
+- [Albatross-linux-x64.zip](https://github.com/BajanBob/Albatross/releases/download/v0.3.1/Albatross-linux-x64.zip)
+- [Source code (zip)](https://github.com/BajanBob/Albatross/archive/refs/tags/v0.3.1.zip)
 
 Every version is on the [Releases page](https://github.com/BajanBob/Albatross/releases).
 

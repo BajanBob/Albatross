@@ -64,10 +64,17 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path dist/Albatross -DestinationPath Albatross-${{ matrix.name }}.zip
 
+      - name: Single-file executable (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          pyinstaller --noconfirm --onefile --name Albatross-windows-x64 --icon NONE --distpath onefile --workpath build1 --add-data "albatross/web:albatross/web" --collect-submodules albatross run_albatross.py
+          copy onefile\Albatross-windows-x64.exe .
+          .\Albatross-windows-x64.exe --help
+
       - uses: actions/upload-artifact@v4
         with:
           name: Albatross-${{ matrix.name }}
-          path: Albatross-${{ matrix.name }}.zip
+          path: Albatross-${{ matrix.name }}.*
 
   # Publishes a Release named after albatross/__init__.py's version.
   # Bump __version__ to cut a new release; pushes at the same version refresh its zips.
@@ -87,6 +94,8 @@ jobs:
           tag_name: v${{ steps.ver.outputs.v }}
           target_commitish: ${{ github.sha }}
           name: Albatross SDR v${{ steps.ver.outputs.v }}
-          files: Albatross-*.zip
+          files: |
+            Albatross-*.zip
+            Albatross-*.exe
           generate_release_notes: true
           overwrite_files: true
