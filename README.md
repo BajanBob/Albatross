@@ -113,3 +113,11 @@ python -m albatross.holoscan_app --source hackrf --freq 145e6 --listen 145.5e6
 4. **Product**: T4000 module on a custom carrier board, rugged enclosure, GNSS timing for multi-unit direction finding.
 
 Receive-only by design. Transmit will come later as an option the user enables, following the rules of their region.
+
+## Research: cross-carrier product code (bonded 25 kHz UHF SATCOM)
+
+`albatross/xcarrier.py` simulates a connectionless burst waveform for bonded, hard-limited 25 kHz UHF SATCOM
+channels: one LDPC codeword (with CRC-32) per carrier, a Reed-Solomon code across the carriers so a lost carrier
+is corrected, and an adaptive mode that picks carriers and (N, K) from the transmitter's own NPR map with no
+return link. Run `python tools/xcarrier_sim.py` (about 3 minutes); results, plots and the report land in
+`research/xcarrier/`. Simulation only - it transmits nothing.
